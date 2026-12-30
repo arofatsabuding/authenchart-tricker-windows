@@ -350,9 +350,28 @@ class App:
 _MUTEX = None
 
 
+def apply_installer_choice():
+    """ตัวติดตั้งเรียก AuthenTricker.exe --set-autostart=1|0 --exit (ด้วยสิทธิ์ผู้ใช้ที่ติดตั้ง)
+    บันทึกตัวเลือก "เปิดอัตโนมัติเมื่อเปิดเครื่อง" ลงการตั้งค่า + registry ของผู้ใช้คนนั้น คืน True ถ้าต้องปิดทันที"""
+    choice = autostart.installer_choice()
+    if choice is None:
+        return False
+    cfg = config.load_config()
+    cfg["autostart"] = choice
+    config.save_config(cfg)
+    try:
+        autostart.sync(choice)
+    except OSError as e:
+        log.warning("ตั้งค่าเปิดอัตโนมัติไม่สำเร็จ: %s", e)
+    log.info("ตัวติดตั้ง: เปิดอัตโนมัติเมื่อเปิดเครื่อง = %s", "เปิด" if choice else "ปิด")
+    return "--exit" in sys.argv[1:]
+
+
 def main():
     global _MUTEX
     setup_logging()
+    if apply_installer_choice():
+        return
     T.enable_dpi_awareness()
     _MUTEX = single_instance()  # ต้องถือ handle ไว้ตลอด ไม่งั้น mutex ถูกปิดตอน GC
     if _MUTEX is None:

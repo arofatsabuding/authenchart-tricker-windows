@@ -58,5 +58,13 @@ def sync(enabled):
     return True
 
 
+def installer_choice(argv=None):
+    """ตัวติดตั้งส่ง --set-autostart=1/0 มา (ตัวเลือก Startup app ตอนติดตั้ง) คืน True/False/None"""
+    for a in (sys.argv[1:] if argv is None else argv):
+        if a.startswith("--set-autostart="):
+            return a.split("=", 1)[1].strip() not in ("0", "false", "no", "")
+    return None
+
+
 def launched_at_startup():
     return FLAG in sys.argv[1:]

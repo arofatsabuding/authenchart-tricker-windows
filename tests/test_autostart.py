@@ -61,5 +61,22 @@ class AutostartTests(unittest.TestCase):
         self.assertEqual(self.store, {})
 
 
+    def test_installer_choice(self):
+        self.assertIs(autostart.installer_choice(["--set-autostart=1", "--exit"]), True)
+        self.assertIs(autostart.installer_choice(["--set-autostart=0", "--exit"]), False)
+        self.assertIsNone(autostart.installer_choice(["--autostart"]))
+
+    def test_installer_choice_saved_to_config(self):
+        import tempfile
+        import config
+        import tray_runner
+        path = os.path.join(tempfile.mkdtemp(), "config.json")
+        with mock.patch.object(config, "CONFIG_FILE", path), \
+                mock.patch.object(sys, "argv", ["AuthenTricker.exe", "--set-autostart=0", "--exit"]):
+            self.store["AuthenTricker"] = "old"
+            self.assertTrue(tray_runner.apply_installer_choice())
+            self.assertFalse(config.load_config()["autostart"])
+        self.assertNotIn("AuthenTricker", self.store)
+
 if __name__ == "__main__":
     unittest.main()
