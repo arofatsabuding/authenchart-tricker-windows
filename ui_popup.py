@@ -94,7 +94,11 @@ class AlertPopup:
 
     def add(self, v):
         """มีอีกยาใน visit เดียวกันผิดเงื่อนไข ระหว่างที่ popup เปิดอยู่ → เพิ่มเข้า popup นี้"""
-        self.vs = [x for x in self.vs if x.key != v.key] + [v]
+        keys = [x.key for x in self.vs]
+        if v.key in keys:          # ยาเดิมบันทึกซ้ำ → แทนที่ตำแหน่งเดิม (การ์ดไม่สลับที่)
+            self.vs[keys.index(v.key)] = v
+        else:
+            self.vs.append(v)
         self.render()
         self.place()
         self.win.lift()

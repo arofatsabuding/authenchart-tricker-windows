@@ -372,15 +372,17 @@ class DrugChecker:
                 for r in items:                                                # แถวแรก = แก้ล่าสุด
                     ic = to_text(r.get("icode"))
                     if ic in watched:
-                        p = pairs.setdefault(ic, {"item": r, "total": 0})
+                        p = pairs.setdefault(ic, {"item": r, "total": 0, "lm": to_text(r.get("last_modified"))[:19]})
                         p["total"] += to_num(r.get("qty"))
                 for ic, p in pairs.items():
                     pair = f"{vn}|{ic}"
                     prev = checked.get(pair)
                     sig = rule_signature(self.rules_for(ic, rules))
-                    checked[pair] = [p["total"], today, sig]
-                    if prev is not None and p["total"] == prev[0] and (len(prev) < 3 or prev[2] == sig):
-                        continue  # ตรวจแล้ว จำนวนเท่าเดิม และเงื่อนไขไม่เปลี่ยน (บันทึกซ้ำ/แก้อย่างอื่น) → ไม่เด้งซ้ำ
+                    checked[pair] = [p["total"], today, sig, p["lm"]]
+                    if prev is not None and len(prev) >= 4 and prev[3] == p["lm"] and prev[0] == p["total"] \
+                            and prev[2] == sig:
+                        continue  # แถวเดิม (last_modified เท่าเดิม) ที่อ่านซ้ำจากช่วงทับซ้อน → ไม่ตรวจซ้ำ
+                    # last_modified ของยานี้เปลี่ยน (กดบันทึกใหม่) → ตรวจใหม่ทุกครั้ง
                     # ตรวจใหม่ครบทุกเงื่อนไขเสมอ (จำนวน + จ่ายซ้ำในช่วงวัน + สิทธิ)
                     v = self.evaluate(db, p["item"], rules)
                     if v:
@@ -393,9 +395,7 @@ class DrugChecker:
         return found
 
     def _emit(self, v):
-        with self.pending_lock:
-            if v.key in self.pending:
-                return
+        with self.pending_lock:  # ถ้ายังเปิด popup ของรายการนี้อยู่ หน้าต่างจะอัปเดตเป็นข้อมูลล่าสุด
             self.pending.add(v.key)
         log.info("จ่ายยาผิดเงื่อนไข hn=%s vn=%s icode=%s: %s", to_text(v.item.get("hn")), to_text(v.item.get("vn")),
                  to_text(v.item.get("icode")), " / ".join(p.message.replace("\n", " ") for p in v.problems))

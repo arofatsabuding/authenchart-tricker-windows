@@ -317,15 +317,23 @@ class PollingTests(Base):
         c2.current_login(c2.get_db(), force=True)
         self.assertGreater(c2.login_since["doc1"], t1)    # เปลี่ยนคนแล้วกลับมา → เริ่มนับใหม่
 
-    def test_resave_same_qty_does_not_alert_again(self):
+    def test_resave_alerts_again_every_time_last_modified_changes(self):
         c = self.started()
         g = self.give(qty=2, vn="a")
         self.assertEqual(len(c.poll_once()), 1)
-        self.set_qty(g, 2)                                 # กดบันทึก visit ซ้ำ last_modified เปลี่ยน แต่จำนวนเท่าเดิม
-        self.assertEqual(c.poll_once(), [])
+        self.assertEqual(c.poll_once(), [])                # ไม่มีการบันทึกใหม่ (last_modified เท่าเดิม) → ไม่ตรวจซ้ำ
+        self.set_qty(g, 2)                                 # กดบันทึกซ้ำ จำนวนเท่าเดิม แต่ last_modified เปลี่ยน → ตรวจใหม่
+        self.assertEqual(len(c.poll_once()), 1)
         self.db.execute("DELETE FROM opitemrece WHERE hos_guid = %s", (g,))
-        self.give(qty=2, vn="a")                           # HOSxP ลบแล้วเขียนแถวใหม่ (hos_guid ใหม่) จำนวนเท่าเดิม
-        self.assertEqual(c.poll_once(), [])
+        self.give(qty=2, vn="a")                           # HOSxP ลบแล้วเขียนแถวใหม่ → ตรวจใหม่
+        self.assertEqual(len(c.poll_once()), 1)
+
+    def test_overlap_reread_not_rechecked(self):
+        c = self.started()
+        self.give(qty=2, vn="a")
+        self.assertEqual(len(c.poll_once()), 1)
+        for _ in range(5):                                  # รอบถัดๆ ไปยังอ่านแถวเดิมในช่วงทับซ้อน 15 วินาที
+            self.assertEqual(c.poll_once(), [])
 
     def test_only_recently_modified_rows(self):
         g = self.give(qty=5, vn="old")                     # บันทึกไว้ก่อนเปิดโปรแกรม
@@ -351,7 +359,7 @@ class PollingTests(Base):
         self.give(icode="1600001", qty=3, vn="v1")          # ยาในเงื่อนไข ใน vn เดียวกัน → ตรวจ
         found = c.poll_once()
         self.assertEqual([(to_text(v.item["vn"]), to_text(v.item["icode"])) for v in found], [("v1", "1600001")])
-        self.give(icode="9999998", qty=1, vn="v1")          # แก้ visit เพิ่มยาอื่น → ครีมไพลจำนวนเท่าเดิม ไม่เด้งซ้ำ
+        self.give(icode="9999998", qty=1, vn="v1")          # เพิ่มยาอื่น (แถวครีมไพลไม่ได้แก้) → ไม่ตรวจครีมไพลซ้ำ
         self.assertEqual(c.poll_once(), [])
 
     def test_disabled_or_unrelated_drug(self):
@@ -362,14 +370,11 @@ class PollingTests(Base):
         self.give(icode="9999999", qty=9, vn="other")
         self.assertEqual(c2.poll_once(), [])
 
-    def test_pending_not_reemitted(self):
+    def test_reemit_updates_open_popup(self):
         c = self.started()
         self.give(qty=2)
         v = c.poll_once()[0]
-        c._emit(v)
-        self.assertEqual(len(self.seen), 1)
-        c.done(v)
-        c._emit(v)
+        c._emit(v)                                          # ส่งซ้ำได้ (หน้า popup แทนที่ด้วยข้อมูลล่าสุด)
         self.assertEqual(len(self.seen), 2)
 
     def test_scan_recent(self):
@@ -429,8 +434,7 @@ class RecheckAllConditionsTests(Base):
         found = c.poll_once()
         self.assertEqual([p.kind for p in found[0].problems], ["interval"])
         self.assertIn("365 วัน", found[0].problems[0].message)
-        self.set_qty(g, 1)                                  # บันทึกซ้ำอีก เงื่อนไขเดิม → ไม่เด้งซ้ำ
-        self.assertEqual(c.poll_once(), [])
+        self.assertEqual(c.poll_once(), [])                 # ไม่มีการบันทึกใหม่ → ไม่เด้งซ้ำ
 
 SQLITE_RULE_TABLES = (
     "CREATE TABLE authenchart_tricker_drug_rule (rule_id INTEGER PRIMARY KEY AUTOINCREMENT, rule_name TEXT NOT NULL, "
