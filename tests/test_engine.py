@@ -293,7 +293,8 @@ class PollingTests(Base):
 
     def test_new_login_does_not_alert_old_rows(self):
         c = self.started()
-        self.give(qty=5, staff="nurse2", vn="a")          # nurse2 คีย์ที่เครื่องอื่น (ไม่กี่วินาทีก่อนมาเครื่องนี้)
+        self.give(qty=5, staff="nurse2", vn="a")          # nurse2 คีย์ที่เครื่องอื่น 2 นาทีก่อนมาเครื่องนี้
+        self.tick(120)
         self.db.execute("UPDATE onlineuser SET kskloginname = 'nurse2'")
         c.current_login(c.get_db(), force=True)          # เจอ nurse2 ครั้งแรก → บันทึกเวลาเริ่มใช้เครื่องนี้
         self.assertIn("nurse2", c.login_since)
@@ -359,8 +360,9 @@ class PollingTests(Base):
         self.give(icode="1600001", qty=3, vn="v1")          # ยาในเงื่อนไข ใน vn เดียวกัน → ตรวจ
         found = c.poll_once()
         self.assertEqual([(to_text(v.item["vn"]), to_text(v.item["icode"])) for v in found], [("v1", "1600001")])
-        self.give(icode="9999998", qty=1, vn="v1")          # เพิ่มยาอื่น (แถวครีมไพลไม่ได้แก้) → ไม่ตรวจครีมไพลซ้ำ
-        self.assertEqual(c.poll_once(), [])
+        self.assertEqual(c.poll_once(), [])                 # ไม่มีอะไรเปลี่ยน → ไม่ตรวจซ้ำ
+        self.give(icode="9999998", qty=1, vn="v1")          # กดบันทึก visit เพิ่มยาอื่น → ตรวจยาในเงื่อนไขของ visit ใหม่
+        self.assertEqual([to_text(v.item["icode"]) for v in c.poll_once()], ["1600001"])
 
     def test_disabled_or_unrelated_drug(self):
         c = self.started(dict(PLAI, enabled=False))
@@ -368,6 +370,34 @@ class PollingTests(Base):
         self.assertEqual(c.poll_once(), [])
         c2 = self.started()
         self.give(icode="9999999", qty=9, vn="other")
+        self.assertEqual(c2.poll_once(), [])
+
+    def test_late_commit_with_old_last_modified_still_checked(self):
+        """HOSxP ใส่ last_modified จากเครื่องลูก (นาฬิกาช้า / ใส่เวลาตอนแก้หน้าจอ แล้วกดบันทึกทีหลัง)
+        แถวเข้าฐานหลังรอบก่อนไปนานแล้ว แต่เวลาเก่ากว่า → เดิมหลุด ตอนนี้ต้องเจอ"""
+        self.give(days_ago=138, vn="old")
+        c = self.started(dict(PLAI, interval_days=365, max_qty=1))
+        self.tick(120)
+        c.poll_once()
+        g = self.give(qty=1, vn="today")                    # จำนวนผ่าน แต่ผิดแค่จำนวนวัน
+        self.db.execute("UPDATE opitemrece SET last_modified = %s WHERE hos_guid = %s",
+                        ((self.clock - datetime.timedelta(seconds=90)).strftime("%Y-%m-%d %H:%M:%S"), g))
+        found = c.poll_once()
+        self.assertEqual([p.kind for p in found[0].problems], ["interval"])
+        self.assertEqual(c.poll_once(), [])                 # ไม่มีอะไรเปลี่ยน → ไม่เด้งซ้ำ
+
+    def test_resave_with_same_last_modified_and_qty_but_row_count_change(self):
+        c = self.started()
+        self.give(qty=2, vn="a")
+        self.assertEqual(len(c.poll_once()), 1)
+        self.give(icode="9999999", qty=1, vn="a")           # เพิ่มยาอื่นใน visit → visit เปลี่ยน → ตรวจใหม่
+        self.assertEqual(len(c.poll_once()), 1)
+
+    def test_restart_does_not_realert_unchanged_visits(self):
+        c = self.started()
+        self.give(qty=2, vn="a")
+        self.assertEqual(len(c.poll_once()), 1)
+        c2 = self.checker()                                  # เปิดโปรแกรมใหม่ (state เดิม)
         self.assertEqual(c2.poll_once(), [])
 
     def test_reemit_updates_open_popup(self):

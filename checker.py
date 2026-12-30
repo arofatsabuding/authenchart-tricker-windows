@@ -38,7 +38,6 @@ NOT_LOGGED_IN = "ยังไม่ได้ login เข้าใช้งา�
 LOGIN_REFRESH_SECONDS = 10
 RULES_REFRESH_SECONDS = 10   # โหลดยาที่ตรวจจากฐานข้อมูลใหม่ทุกกี่วินาที   # ถาม onlineuser ใหม่ทุกกี่วินาที (ดูว่ามีคน login อยู่ไหม / เปลี่ยนคนหรือยัง)
 REQUIRED_COLUMNS = {"vn", "hn", "icode", "qty", "vstdate", "staff", "last_modified"}
-OVERLAP_SECONDS = 15      # ดึงย้อนรอบก่อนกี่วินาที กันพลาดแถวที่ commit ช้า และช่วงที่ยังไม่รู้ว่าใคร login (ตรวจทุก 10 วิ)
 MAX_BACKLOG_MINUTES = 15  # เปิดโปรแกรมใหม่ ย้อนดูรายการที่บันทึกระหว่างปิดได้ไม่เกินกี่นาที
 OPTIONAL_COLUMNS = ["vsttime", "pttype", "hos_guid", "an", "unitprice", "sum_price"]
 KEY_COLUMNS = ("vn", "an", "icode", "vstdate", "vsttime")
@@ -132,14 +131,6 @@ class State:
             log.warning("บันทึก state ไม่สำเร็จ: %s", e)
 
 
-def rule_signature(rules):
-    """ค่าที่เปลี่ยนเมื่อมีคนแก้เงื่อนไขของยา (ใช้ตัดสินว่าต้องตรวจ visit เดิมใหม่ไหม)"""
-    import hashlib
-    keys = ("id", "icodes", "all_pttypes", "pttypes", "interval_days", "min_qty", "max_qty")
-    raw = json.dumps([[r.get(k) for k in keys] for r in rules], sort_keys=True, ensure_ascii=False)
-    return hashlib.md5(raw.encode("utf-8")).hexdigest()[:10]
-
-
 class DrugChecker:
     def __init__(self, cfg, state=None, on_violation=None, on_status=None, rules_from_db=False):
         self.cfg = cfg
@@ -160,7 +151,7 @@ class DrugChecker:
         self._thread = None
         self.login = None        # set ของ loginname ที่ login เครื่องนี้อยู่ (ล่าสุด)
         self.login_since = {}    # loginname (ตัวเล็ก) → เวลาที่เจอ login เครื่องนี้ครั้งแรก (เวลาฐานข้อมูล)
-        self._floor = None       # เวลาเริ่มดูรายการของรอบนี้ (ไม่ย้อนเตือนก่อนหน้านี้)
+        self._prev_users = None  # คนที่ login เครื่องนี้ในรอบก่อน (ใครหายไปแล้วกลับมา → ตั้งภาพรวมใหม่)
         self._login_at = 0.0
 
     # ---------------- config / db ----------------
@@ -330,66 +321,76 @@ class DrugChecker:
         return ""
 
     # ---------------- polling ----------------
+    @staticmethod
+    def visit_key(r):
+        """visit ของแถวยา: vn (OPD) / an (IPD) / hn"""
+        return to_text(r.get("vn")) or (f"an:{to_text(r.get('an'))}" if to_text(r.get("an")) else
+                                        f"hn:{to_text(r.get('hn'))}")
+
     def poll_once(self):
+        """ตรวจการเปลี่ยนแปลงของรายการยาวันนี้ ของคนที่ login เครื่องนี้
+
+        ไม่ใช้ last_modified ตัดสินว่าแถวไหนใหม่ (HOSxP ฝั่งเครื่องลูกเป็นคนใส่เวลา อาจช้ากว่าเวลาที่แถวเข้าฐานจริง)
+        แต่จำ "ภาพรวม" ของแต่ละ visit (จำนวนแถว, จำนวนยารวม, last_modified ล่าสุด) แล้วเทียบกับรอบก่อน
+        visit ไหนเปลี่ยน (เพิ่ม/ลบ/แก้ยา หรือกดบันทึกใหม่) → ตรวจยาในเงื่อนไขทุกตัวของ visit นั้น ครบทุกเงื่อนไข"""
         db = self.get_db()
         cols = self._cols(db)
         rules = self.rules()
-        icodes = sorted({c for r in rules for c in r["icodes"]})
-        if not icodes:
-            return []
+        icodes = sorted({c for r in rules for c in r["icodes"]})   # ว่างได้: ยังจำภาพรวมไว้ตั้งต้น
         users = sorted(self.current_login(db))   # kskloginname ที่ login เครื่องนี้
         now = self.db_now(db)
         today = now.date().isoformat()
-        overlap = datetime.timedelta(seconds=OVERLAP_SECONDS)
-        last = self.state.get("last_poll")
-        if self._floor is None:  # รอบแรกหลังเปิดโปรแกรม: ไม่ย้อนเตือนรายการเก่า
-            self._floor = now if last is None else max(to_datetime(last) - overlap,
-                                                       now - datetime.timedelta(minutes=MAX_BACKLOG_MINUTES))
-        since = self._floor if last is None else max(to_datetime(last) - overlap, self._floor)
-        checked = {k: v for k, v in (self.state.get("checked") or {}).items() if v[1] == today}
+        snap = self.state.get("snap") or {}
+        if snap.get("date") != today:
+            snap = {"date": today, "users": [], "visits": {}}
+        # คนที่ยังไม่มีภาพรวมตั้งต้น (เพิ่ง login / login กลับมาใหม่ / เปิดโปรแกรมครั้งแรก)
+        prev_users = set(self._prev_users) if self._prev_users is not None else set(snap.get("users") or [])
+        based = {u for u in (snap.get("users") or []) if u in users and u in prev_users}
+        old = snap.get("visits") or {}
         found = []
+        rows = []
         if users:
             uph, unames = in_clause(users)
             rows = db.query(f"SELECT {self.select_cols(cols)} FROM {ITEM_TABLE} "
                             f"WHERE vstdate = %s AND staff IN ({uph}) ORDER BY last_modified DESC",
                             [today] + unames)
-            # vn ที่เพิ่งแก้ (เรียงจากแก้ล่าสุด) ปกติรอบละ 1 vn เพราะตรวจทุกวินาที
-            recent = []
-            started = {k: to_datetime(v) for k, v in self.login_since.items()}
-            for r in rows:
-                if r.get("last_modified") is None or to_datetime(r["last_modified"]) <= since:
-                    break
-                lm = to_datetime(r["last_modified"])
-                if lm < started.get(to_text(r.get("staff")).strip().lower(), lm):
-                    continue  # แก้ก่อนคนนี้เริ่มใช้เครื่องนี้ (เช่นคีย์จากเครื่องอื่น) → ไม่เกี่ยวกับเครื่องนี้
-                vn = to_text(r.get("vn"))
-                if vn not in recent:
-                    recent.append(vn)
-            watched = set(icodes)
-            for vn in recent:
-                items = [r for r in rows if to_text(r.get("vn")) == vn]       # ทุกรายการของ vn นี้
-                pairs = {}
-                for r in items:                                                # แถวแรก = แก้ล่าสุด
-                    ic = to_text(r.get("icode"))
-                    if ic in watched:
-                        p = pairs.setdefault(ic, {"item": r, "total": 0, "lm": to_text(r.get("last_modified"))[:19]})
-                        p["total"] += to_num(r.get("qty"))
-                for ic, p in pairs.items():
-                    pair = f"{vn}|{ic}"
-                    prev = checked.get(pair)
-                    sig = rule_signature(self.rules_for(ic, rules))
-                    checked[pair] = [p["total"], today, sig, p["lm"]]
-                    if prev is not None and len(prev) >= 4 and prev[3] == p["lm"] and prev[0] == p["total"] \
-                            and prev[2] == sig:
-                        continue  # แถวเดิม (last_modified เท่าเดิม) ที่อ่านซ้ำจากช่วงทับซ้อน → ไม่ตรวจซ้ำ
-                    # last_modified ของยานี้เปลี่ยน (กดบันทึกใหม่) → ตรวจใหม่ทุกครั้ง
-                    # ตรวจใหม่ครบทุกเงื่อนไขเสมอ (จำนวน + จ่ายซ้ำในช่วงวัน + สิทธิ)
-                    v = self.evaluate(db, p["item"], rules)
+        visits = {}
+        for r in rows:                      # แถวแรกของแต่ละ visit/ยา = แก้ล่าสุด
+            visits.setdefault(self.visit_key(r), []).append(r)
+        lower = {u.lower(): u for u in users}
+        backlog = now - datetime.timedelta(minutes=MAX_BACKLOG_MINUTES)
+        watched = set(icodes)
+        sigs = {}
+        for vkey, items in visits.items():
+            lm = max((to_text(r.get("last_modified"))[:19] for r in items), default="")
+            sig = [len(items), round(sum(to_num(r.get("qty")) for r in items), 3), lm]
+            sigs[vkey] = sig
+            if old.get(vkey) == sig:
+                continue                     # visit นี้ไม่มีอะไรเปลี่ยนจากรอบก่อน
+            staff = lower.get(to_text(items[0].get("staff")).strip().lower(), "")
+            lmdt = to_datetime(lm) if lm else None
+            if lmdt and lmdt < backlog:
+                continue                     # แก้นานแล้ว (เช่นเปิดโปรแกรมใหม่หลังปิดไปนาน) ไม่ย้อนเตือนเกิน 15 นาที
+            if staff not in based:
+                # ยังไม่มีภาพรวมตั้งต้นของคนนี้: ตรวจเฉพาะ visit ที่เพิ่งแก้หลังเจอคนนี้ login (เผื่อ 60 วินาที)
+                # ที่เหลือถือว่าคีย์ก่อนมาเครื่องนี้ / ก่อนเปิดโปรแกรม → จำไว้เฉยๆ ไม่เตือน
+                start = self.login_since.get(staff.lower())
+                if not (lmdt and start and lmdt >= to_datetime(start) - datetime.timedelta(seconds=60)):
+                    continue
+            seen_ic = set()
+            for r in items:
+                ic = to_text(r.get("icode"))
+                if ic in watched and ic not in seen_ic:
+                    seen_ic.add(ic)
+                    v = self.evaluate(db, r, rules)
                     if v:
                         found.append(v)
-        self.state.set("checked", checked)
-        self.state.set("last_poll", fmt_dt(now))
-        self.state.save()
+        self._prev_users = list(users)
+        new_snap = {"date": today, "users": list(users), "visits": sigs}
+        if new_snap != self.state.get("snap") or self.state.get("checked") is not None:
+            self.state.set("snap", new_snap)
+            self.state.set("checked", None)  # รูปแบบเดิม (v1.0.x) ไม่ใช้แล้ว
+            self.state.save()                # เขียนไฟล์เฉพาะตอนมีอะไรเปลี่ยน
         for v in found:
             self._emit(v)
         return found

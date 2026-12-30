@@ -31,7 +31,7 @@ import updater
 from app_paths import DATA_DIR, HISTORY_FILE, LOG_FILE, ensure_data_dir, resource
 from checker import DrugChecker, Problem, Violation
 
-APP_VERSION = "v1.0.2"
+APP_VERSION = "v1.0.3"
 ADMIN_PIN_ENABLED = False  # ยังไม่ใช้ PIN ผู้ดูแล (เปิดทีหลังได้: ตั้งเป็น True และเอาช่อง PIN ในแท็บทั่วไปกลับมา)
 APP_TITLE = "AuthenTricker"
 
