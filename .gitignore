@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+build/
+dist/
+dist-release/
+*.exe
+# ข้อมูลของเครื่อง: การตั้งค่า (รหัสผ่านฐานข้อมูล), ประวัติแจ้งเตือน (ชื่อ/HN ผู้ป่วย), log, state
+data/
+config.json
+history.csv
+state.json
+*.log
