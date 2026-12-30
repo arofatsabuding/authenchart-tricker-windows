@@ -152,6 +152,7 @@ class DrugChecker:
         self.login = None        # set ของ loginname ที่ login เครื่องนี้อยู่ (ล่าสุด)
         self.login_since = {}    # loginname (ตัวเล็ก) → เวลาที่เจอ login เครื่องนี้ครั้งแรก (เวลาฐานข้อมูล)
         self._prev_users = None  # คนที่ login เครื่องนี้ในรอบก่อน (ใครหายไปแล้วกลับมา → ตั้งภาพรวมใหม่)
+        self._started_at = None  # เวลาฐานข้อมูลตอนตรวจรอบแรกหลังเปิดโปรแกรม
         self._login_at = 0.0
 
     # ---------------- config / db ----------------
@@ -344,7 +345,15 @@ class DrugChecker:
         if snap.get("date") != today:
             snap = {"date": today, "users": [], "visits": {}}
         # คนที่ยังไม่มีภาพรวมตั้งต้น (เพิ่ง login / login กลับมาใหม่ / เปิดโปรแกรมครั้งแรก)
-        prev_users = set(self._prev_users) if self._prev_users is not None else set(snap.get("users") or [])
+        if self._prev_users is None:
+            self._started_at = now
+            # เปิดโปรแกรมใหม่: ใช้ภาพรวมเดิมต่อได้ถ้าเพิ่งปิดไปไม่เกิน MAX_BACKLOG_MINUTES (เวลาฐานข้อมูล)
+            # ปิดไปนานกว่านั้น → ตั้งภาพรวมใหม่ ไม่ย้อนเตือนรายการที่บันทึกระหว่างปิด
+            at = to_datetime(snap["at"]) if snap.get("at") else None
+            fresh = at is not None and now - at <= datetime.timedelta(minutes=MAX_BACKLOG_MINUTES)
+            prev_users = set(snap.get("users") or []) if fresh else set()
+        else:
+            prev_users = set(self._prev_users)
         based = {u for u in (snap.get("users") or []) if u in users and u in prev_users}
         old = snap.get("visits") or {}
         found = []
@@ -358,7 +367,6 @@ class DrugChecker:
         for r in rows:                      # แถวแรกของแต่ละ visit/ยา = แก้ล่าสุด
             visits.setdefault(self.visit_key(r), []).append(r)
         lower = {u.lower(): u for u in users}
-        backlog = now - datetime.timedelta(minutes=MAX_BACKLOG_MINUTES)
         watched = set(icodes)
         sigs = {}
         for vkey, items in visits.items():
@@ -369,13 +377,13 @@ class DrugChecker:
                 continue                     # visit นี้ไม่มีอะไรเปลี่ยนจากรอบก่อน
             staff = lower.get(to_text(items[0].get("staff")).strip().lower(), "")
             lmdt = to_datetime(lm) if lm else None
-            if lmdt and lmdt < backlog:
-                continue                     # แก้นานแล้ว (เช่นเปิดโปรแกรมใหม่หลังปิดไปนาน) ไม่ย้อนเตือนเกิน 15 นาที
             if staff not in based:
                 # ยังไม่มีภาพรวมตั้งต้นของคนนี้: ตรวจเฉพาะ visit ที่เพิ่งแก้หลังเจอคนนี้ login (เผื่อ 60 วินาที)
                 # ที่เหลือถือว่าคีย์ก่อนมาเครื่องนี้ / ก่อนเปิดโปรแกรม → จำไว้เฉยๆ ไม่เตือน
+                # (เริ่มนับจากเวลาที่เจอ login หรือเวลาที่เปิดโปรแกรม แล้วแต่อันไหนหลังกว่า)
                 start = self.login_since.get(staff.lower())
-                if not (lmdt and start and lmdt >= to_datetime(start) - datetime.timedelta(seconds=60)):
+                start = max(to_datetime(start), self._started_at) if start else None
+                if not (lmdt and start and lmdt >= start - datetime.timedelta(seconds=60)):
                     continue
             seen_ic = set()
             for r in items:
@@ -387,8 +395,12 @@ class DrugChecker:
                         found.append(v)
         self._prev_users = list(users)
         new_snap = {"date": today, "users": list(users), "visits": sigs}
-        if new_snap != self.state.get("snap") or self.state.get("checked") is not None:
-            self.state.set("snap", new_snap)
+        old_snap = dict(self.state.get("snap") or {})
+        old_at = to_datetime(old_snap.pop("at")) if old_snap.get("at") else None
+        # เขียนไฟล์เมื่อมีอะไรเปลี่ยน หรืออย่างน้อยนาทีละครั้ง (ให้รู้ว่าโปรแกรมเปิดอยู่ถึงเมื่อไร)
+        if new_snap != old_snap or old_at is None or now - old_at >= datetime.timedelta(seconds=60) \
+                or self.state.get("checked") is not None:
+            self.state.set("snap", dict(new_snap, at=fmt_dt(now)))
             self.state.set("checked", None)  # รูปแบบเดิม (v1.0.x) ไม่ใช้แล้ว
             self.state.save()                # เขียนไฟล์เฉพาะตอนมีอะไรเปลี่ยน
         for v in found:

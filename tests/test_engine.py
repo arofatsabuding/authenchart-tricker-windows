@@ -400,6 +400,24 @@ class PollingTests(Base):
         c2 = self.checker()                                  # เปิดโปรแกรมใหม่ (state เดิม)
         self.assertEqual(c2.poll_once(), [])
 
+    def test_first_save_with_old_last_modified_still_checked(self):
+        """เปิดหน้าจอค้างไว้ 20 นาทีแล้วค่อยกดบันทึก (last_modified เก่า) → visit ใหม่ต้องตรวจ"""
+        c = self.started()
+        g = self.give(qty=5, vn="slow")
+        self.db.execute("UPDATE opitemrece SET last_modified = %s WHERE hos_guid = %s",
+                        ((self.clock - datetime.timedelta(minutes=20)).strftime("%Y-%m-%d %H:%M:%S"), g))
+        self.assertEqual([p.kind for v in c.poll_once() for p in v.problems], ["qty"])
+
+    def test_restart_after_long_close_does_not_alert_backlog(self):
+        self.started()
+        self.tick(30 * 60)
+        self.give(qty=5, vn="while_closed")                 # บันทึกตอนโปรแกรมปิดอยู่ (ปิดไป 40 นาที)
+        self.tick(10 * 60)
+        c2 = self.checker()
+        self.assertEqual(c2.poll_once(), [])
+        self.give(qty=5, vn="after")
+        self.assertEqual(len(c2.poll_once()), 1)
+
     def test_reemit_updates_open_popup(self):
         c = self.started()
         self.give(qty=2)
