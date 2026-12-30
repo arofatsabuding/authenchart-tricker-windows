@@ -5,7 +5,8 @@
 #
 # กฎยา (drug rule) 1 ข้อ:
 #   icodes        : รหัสยา (ใส่ได้หลายรหัส ถ้าเป็นยาเดียวกันคนละขนาด/คนละรหัส นับรวมกัน)
-#   all_pttypes   : True = ตรวจทุกสิทธิ, False = ตรวจเฉพาะสิทธิใน pttypes
+#   pttype_mode   : "all" = ทุกสิทธิ, "except" = ทุกสิทธิยกเว้น pttypes, "only" = เฉพาะสิทธิใน pttypes
+#   all_pttypes   : True เมื่อ pttype_mode = "all" (รูปแบบเดิม ยังอ่านได้)
 #   interval_days : จ่ายได้ 1 ครั้งต่อกี่วัน (0 = ไม่ตรวจช่วงเวลา)
 #   min_qty       : ต้องจ่ายครั้งละอย่างน้อยเท่าไร (0 = ไม่กำหนด)
 #   max_qty       : จ่ายได้ครั้งละไม่เกินเท่าไร (0 = ไม่จำกัด)
@@ -42,6 +43,7 @@ RULE_DEFAULTS = {
     "name": "",
     "icodes": [],
     "all_pttypes": True,
+    "pttype_mode": "",
     "pttypes": [],
     "interval_days": 30,
     "min_qty": 0,
@@ -107,14 +109,36 @@ def _num(v, default):
         return default
 
 
+PTTYPE_MODES = ("all", "except", "only")
+
+
+def pttype_applies(rule, pttype):
+    """กฎนี้ใช้กับสิทธินี้ไหม"""
+    mode = rule.get("pttype_mode") or ("all" if rule.get("all_pttypes", True) else "only")
+    pts = rule.get("pttypes") or []
+    if mode == "only":
+        return pttype in pts
+    if mode == "except":
+        return pttype not in pts
+    return True
+
+
 def normalize_rule(r):
     out = copy.deepcopy(RULE_DEFAULTS)
     out.update({k: v for k, v in (r or {}).items() if k in RULE_DEFAULTS})
     out["id"] = out["id"] or new_rule_id()
     out["enabled"] = bool(out["enabled"])
-    out["all_pttypes"] = bool(out["all_pttypes"])
     out["icodes"] = _codes(out["icodes"])
     out["pttypes"] = _codes(out["pttypes"])
+    mode = str(out.get("pttype_mode") or "").strip().lower()
+    if mode not in PTTYPE_MODES:
+        mode = "all" if out["all_pttypes"] else "only"    # รูปแบบเดิม (ไม่มี pttype_mode)
+    if mode == "except" and not out["pttypes"]:
+        mode = "all"                                       # ยกเว้นไม่มีสักสิทธิ = ทุกสิทธิ
+    if mode == "all":
+        out["pttypes"] = []
+    out["pttype_mode"] = mode
+    out["all_pttypes"] = mode == "all"
     out["interval_days"] = _int(out["interval_days"], 30)
     out["max_qty"] = max(0, _num(out["max_qty"], 0))
     out["min_qty"] = max(0, _num(out["min_qty"], 0))

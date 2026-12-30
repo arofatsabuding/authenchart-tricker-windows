@@ -11,7 +11,7 @@
 #   (บันทึก visit ซ้ำ / HOSxP เขียนแถวใหม่ / รอบที่ซ้อนกัน ก็ไม่เด้งซ้ำ)
 #   จำนวนรวมเปลี่ยน → ตรวจเฉพาะเรื่องจำนวนซ้ำ
 # เจอยาใหม่ใน visit → ตรวจตามกฎของยานั้น
-#   1. สิทธิ (opitemrece.pttype) อยู่ในกฎไหม (กฎ "ทุกสิทธิ" ตรวจเสมอ)
+#   1. สิทธิ (opitemrece.pttype) อยู่ในกฎไหม (ทุกสิทธิ / ทุกสิทธิยกเว้นบางสิทธิ / เฉพาะบางสิทธิ)
 #   2. qty (รวมทุกบรรทัดของยานี้ใน visit) น้อยกว่าขั้นต่ำ หรือเกินขั้นสูงไหม
 #   3. เอา hn + icode + vstdate ไปหาว่าเคยจ่ายภายใน X วันก่อนหน้าไหม (ไม่นับ visit เดียวกัน)
 # ผิดข้อใด → ส่ง Violation ให้ UI เด้ง popup
@@ -26,7 +26,7 @@ import time
 from dataclasses import dataclass, field
 
 from app_paths import STATE_FILE, ensure_data_dir
-from config import computer_name
+from config import computer_name, pttype_applies
 import rules_db
 from db import Database, DbError, in_clause, to_date, to_num, to_text
 
@@ -186,7 +186,7 @@ class DrugChecker:
         source = self.db_rules if self.rules_from_db else self.cfg.get("rules", [])
         return [r for r in source if r.get("enabled") and r.get("icodes")
                 and (r.get("interval_days") or r.get("max_qty") or r.get("min_qty"))
-                and (r.get("all_pttypes") or r.get("pttypes"))]
+                and (r.get("pttype_mode") != "only" or r.get("pttypes"))]
 
     def new_db(self):
         return Database(self.cfg["db"]).connect()
@@ -456,7 +456,7 @@ class DrugChecker:
         pttype = self.item_pttype(db, item)
         problems = []
         for rule in self.rules_for(item.get("icode"), rules):
-            if not rule["all_pttypes"] and pttype not in rule["pttypes"]:
+            if not pttype_applies(rule, pttype):
                 continue
             if rule["max_qty"] or rule["min_qty"]:
                 p = self._check_qty(db, item, rule)

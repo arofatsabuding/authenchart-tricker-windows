@@ -30,10 +30,14 @@ def thai_datetime(s):
 
 
 def pttype_text(rule):
-    if rule.get("all_pttypes"):
-        return "ทุกสิทธิ"
+    mode = rule.get("pttype_mode") or ("all" if rule.get("all_pttypes", True) else "only")
     pts = rule.get("pttypes") or []
-    return "เฉพาะ " + ", ".join(pts[:5]) + (f" +{len(pts) - 5}" if len(pts) > 5 else "") if pts else "(ยังไม่เลือก)"
+    shown = ", ".join(pts[:5]) + (f" +{len(pts) - 5}" if len(pts) > 5 else "")
+    if mode == "all" or (mode == "except" and not pts):
+        return "ทุกสิทธิ"
+    if mode == "except":
+        return f"ทุกสิทธิ ยกเว้น {shown}"
+    return f"เฉพาะ {shown}" if pts else "(ยังไม่เลือก)"
 
 
 def qty_text(r):
@@ -892,7 +896,9 @@ class DrugRuleEditor:
         self.search_results = []
         self.all_drugs = []
         self.pttypes = []                       # [(code, name)]
-        self.pt_selected = set(rule["pttypes"])
+        only = rule.get("pttype_mode") == "only"
+        self.pt_only = set(rule["pttypes"]) if only else set()        # แบบ "เฉพาะบางสิทธิ": สิทธิที่เลือก
+        self.pt_excl = set() if only else set(rule["pttypes"])        # แบบ "ทุกสิทธิ": สิทธิที่ยกเว้น
         self.pt_shown = []
         self.pt_loaded = False
 
@@ -1112,29 +1118,28 @@ class DrugRuleEditor:
     def build_pttype(self, parent):
         f, row = self.section(parent, 2, "สิทธิการรักษา",
                               "ดูสิทธิของ visit ที่จ่ายครั้งนี้ ถ้าตรงเงื่อนไข จะนับการจ่ายครั้งก่อนทุกสิทธิ")
-        self.all_var = tk.StringVar(value="all" if self.rule.get("all_pttypes", True) else "some")
-        T.Segmented(row, [("all", "ทุกสิทธิ", None), ("some", "เฉพาะบางสิทธิ", None)], self.all_var,
+        self.all_var = tk.StringVar(value="only" if self.rule.get("pttype_mode") == "only" else "except")
+        T.Segmented(row, [("except", "ทุกสิทธิ (ยกเว้นได้)", None), ("only", "เฉพาะบางสิทธิ", None)], self.all_var,
                     command=self.on_scope).pack(side="right", anchor="n")
         self.pt_area = tk.Frame(f, bg=T.SURFACE)
+        self.pt_area.pack(fill="both", expand=True)
         top = tk.Frame(self.pt_area, bg=T.SURFACE)
         top.pack(fill="x", pady=(0, px(8)))
         T.icon_label(top, "search", "icon_sm", fg=T.SUBTLE, bg=T.SURFACE).pack(side="left", padx=(0, px(6)))
         self.pt_filter = tk.StringVar()
         ttk.Entry(top, textvariable=self.pt_filter, width=30).pack(side="left")
         self.pt_filter.trace_add("write", lambda *a: self.render_pttypes())
-        self.pt_count = T.Pill(top, "เลือกแล้ว 0 สิทธิ", "primary")
+        self.pt_count = T.Pill(top, "ทุกสิทธิ", "primary")
         self.pt_count.pack(side="right")
-        T.Button(top, text="ล้าง", kind="ghost", size="sm", command=self.clear_pttypes).pack(side="right",
-                                                                                          padx=px(6))
+        self.pt_clear = T.Button(top, text="ล้าง", kind="ghost", size="sm", command=self.clear_pttypes)
+        self.pt_clear.pack(side="right", padx=px(6))
         box, self.pt_list = T.with_scrollbar(self.pt_area, lambda b: T.listbox(b, height=8, selectbackground=T.SURFACE,
                                                                                 activestyle="none"), bg=T.SURFACE)
         box.pack(fill="both", expand=True)
         self.pt_list.bind("<ButtonRelease-1>", self.on_pt_click)
         self.pt_list.bind("<space>", self.on_pt_click)
-        T.hint(self.pt_area, "คลิกที่สิทธิเพื่อเลือก / เลิกเลือก").pack(fill="x", pady=(px(4), 0))
-        self.all_note = tk.Frame(f, bg=T.PRIMARY_SOFT)
-        tk.Label(self.all_note, text="ตรวจยานี้กับผู้ป่วยทุกสิทธิ", font=F["body"], fg=T.PRIMARY,
-                 bg=T.PRIMARY_SOFT, anchor="w", padx=px(12), pady=px(10)).pack(fill="x")
+        self.pt_hint = T.hint(self.pt_area, "")
+        self.pt_hint.pack(fill="x", pady=(px(4), 0))
         self.on_scope()
 
     def load_pttypes(self):
@@ -1158,16 +1163,33 @@ class DrugRuleEditor:
                 self.pt_list.insert("end", "  (โหลดรายชื่อสิทธิไม่ได้ ตรวจหน้าฐานข้อมูล)")
         self.app.run_bg(work, done)
 
+    def excluding(self):
+        return self.all_var.get() == "except"
+
     def render_pttypes(self):
         words = self.pt_filter.get().strip().lower().split()
         self.pt_shown = [(c, n) for c, n in self.pttypes if all(w in f"{c} {n}".lower() for w in words)]
         self.pt_list.delete(0, "end")
         self.pt_list.selection_clear(0, "end")
+        excl = self.excluding()
         for i, (c, n) in enumerate(self.pt_shown):
-            on = c in self.pt_selected
-            self.pt_list.insert("end", f"  {'☑' if on else '☐'}   {c}   {n}")
-            self.pt_list.itemconfigure(i, fg=T.PRIMARY if on else T.TEXT, bg=T.PRIMARY_SOFT if on else T.SURFACE)
-        T.set_pill(self.pt_count, f"เลือกแล้ว {len(self.pt_selected)} สิทธิ", "primary")
+            if excl:
+                out = c in self.pt_excl          # ติ๊กไว้ทุกสิทธิ เอาออก = ยกเว้น
+                self.pt_list.insert("end", f"  {'☐' if out else '☑'}   {c}   {n}" + ("   (ยกเว้น ไม่ตรวจ)" if out else ""))
+                self.pt_list.itemconfigure(i, fg=T.DANGER if out else T.TEXT, bg=T.DANGER_SOFT if out else T.SURFACE)
+            else:
+                on = c in self.pt_only
+                self.pt_list.insert("end", f"  {'☑' if on else '☐'}   {c}   {n}")
+                self.pt_list.itemconfigure(i, fg=T.PRIMARY if on else T.TEXT, bg=T.PRIMARY_SOFT if on else T.SURFACE)
+        if excl:
+            n = len(self.pt_excl)
+            T.set_pill(self.pt_count, f"ยกเว้น {n} สิทธิ" if n else "ตรวจทุกสิทธิ", "danger" if n else "primary")
+            self.pt_clear.set(text="ติ๊กทุกสิทธิ")
+            self.pt_hint.configure(text="ติ๊กไว้ทุกสิทธิ คลิกสิทธิที่ไม่ต้องตรวจเพื่อเอาเครื่องหมายออก (ยกเว้น)")
+        else:
+            T.set_pill(self.pt_count, f"เลือกแล้ว {len(self.pt_only)} สิทธิ", "primary")
+            self.pt_clear.set(text="ล้าง")
+            self.pt_hint.configure(text="ตรวจเฉพาะสิทธิที่ติ๊ก คลิกที่สิทธิเพื่อเลือก / เลิกเลือก")
         self.update_summary()
 
     def on_pt_click(self, e=None):
@@ -1178,27 +1200,22 @@ class DrugRuleEditor:
         if idx is None or idx < 0 or idx >= len(self.pt_shown):
             return
         code = self.pt_shown[idx][0]
-        self.pt_selected.symmetric_difference_update({code})
+        (self.pt_excl if self.excluding() else self.pt_only).symmetric_difference_update({code})
         top = self.pt_list.yview()[0]
         self.render_pttypes()
         self.pt_list.yview_moveto(top)
 
     def clear_pttypes(self):
-        self.pt_selected.clear()
+        (self.pt_excl if self.excluding() else self.pt_only).clear()
         self.render_pttypes()
 
     def selected_pttypes(self):
         order = [c for c, _n in self.pttypes]
-        return sorted(self.pt_selected, key=lambda c: order.index(c) if c in order else len(order))
+        chosen = self.pt_excl if self.excluding() else self.pt_only
+        return sorted(chosen, key=lambda c: order.index(c) if c in order else len(order))
 
     def on_scope(self):
-        if self.all_var.get() == "all":
-            self.pt_area.pack_forget()
-            self.all_note.pack(fill="x")
-        else:
-            self.all_note.pack_forget()
-            self.pt_area.pack(fill="both", expand=True)
-        self.update_summary()
+        self.render_pttypes()
 
     # ---------------- 3. เงื่อนไข ----------------
     def build_limits(self, parent):
@@ -1253,7 +1270,7 @@ class DrugRuleEditor:
             "name": self.name_var.get().strip() or (self.drug_names.get(self.icodes[0], "") if self.icodes else ""),
             "enabled": self.enabled_var.get(),
             "icodes": list(self.icodes),
-            "all_pttypes": self.all_var.get() == "all",
+            "pttype_mode": self.all_var.get(),            # except ที่ไม่ยกเว้นสักสิทธิ → normalize เป็น all
             "pttypes": self.selected_pttypes(),
             "interval_days": self.days_var.get(),
             "max_qty": self.qty_var.get(),
@@ -1266,8 +1283,8 @@ class DrugRuleEditor:
     def validate(self, r):
         if not r["icodes"]:
             return "กรุณาเลือกยาอย่างน้อย 1 รหัส"
-        if not r["all_pttypes"] and not r["pttypes"]:
-            return "เลือกสิทธิอย่างน้อย 1 สิทธิ หรือเลือก \"ทุกสิทธิ\""
+        if r["pttype_mode"] == "only" and not r["pttypes"]:
+            return "เลือกสิทธิอย่างน้อย 1 สิทธิ หรือเลือก \"ทุกสิทธิ (ยกเว้นได้)\""
         if not r["interval_days"] and not r["max_qty"] and not r["min_qty"]:
             return "ตั้งอย่างน้อย 1 เงื่อนไข: จ่ายได้ทุกกี่วัน หรือ จำนวนขั้นต่ำ/สูงสุดต่อครั้ง"
         if r["max_qty"] and r["min_qty"] > r["max_qty"]:

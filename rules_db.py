@@ -3,7 +3,9 @@
 # เก็บ "ยาที่ตรวจ" (เงื่อนไข) ในฐานข้อมูล HOSxP 3 ตาราง ทุกเครื่องใช้ชุดเดียวกัน
 #   authenchart_tricker_drug_rule         1 แถว = 1 เงื่อนไข
 #   authenchart_tricker_drug_rule_icode   รหัสยาของเงื่อนไข (หลายรหัส = นับรวมกัน)
-#   authenchart_tricker_drug_rule_pttype  สิทธิที่ตรวจ (ใช้เมื่อ all_pttypes = 'N')
+#   authenchart_tricker_drug_rule_pttype  สิทธิ: all_pttypes = 'N' → ตรวจเฉพาะสิทธิเหล่านี้
+#                                                 all_pttypes = 'X' → ตรวจทุกสิทธิ ยกเว้นสิทธิเหล่านี้
+#                                                 all_pttypes = 'Y' → ทุกสิทธิ (ไม่ใช้ตารางนี้)
 #
 # ไม่ JOIN กับตาราง HOSxP (charset อาจไม่ตรงกัน) อ่านแยกแล้วเทียบในโปรแกรม
 # ==============================================================
@@ -70,6 +72,10 @@ def _yn(v):
     return "Y" if v else "N"
 
 
+PTTYPE_DB = {"Y": "all", "N": "only", "X": "except"}   # ค่าในคอลัมน์ all_pttypes
+MODE_DB = {v: k for k, v in PTTYPE_DB.items()}
+
+
 def load_rules(db):
     """เงื่อนไขทั้งหมด (รูปแบบเดียวกับ config.normalize_rule, id = rule_id เป็นข้อความ)"""
     rows = db.query(f"SELECT rule_id, rule_name, enabled, all_pttypes, interval_days, min_qty, max_qty, "
@@ -86,7 +92,7 @@ def load_rules(db):
             "id": rid,
             "name": to_text(r["rule_name"]),
             "enabled": to_text(r["enabled"]).upper() != "N",
-            "all_pttypes": to_text(r["all_pttypes"]).upper() != "N",
+            "pttype_mode": PTTYPE_DB.get(to_text(r["all_pttypes"]).strip().upper(), "all"),
             "interval_days": int(to_num(r["interval_days"])),
             "min_qty": to_num(r["min_qty"]),
             "max_qty": to_num(r["max_qty"]),
@@ -127,7 +133,7 @@ def _exists(db, rule_id):
 
 def _save(db, rule, by):
     r = normalize_rule(rule)
-    vals = (r["name"], _yn(r["enabled"]), _yn(r["all_pttypes"]), int(r["interval_days"]),
+    vals = (r["name"], _yn(r["enabled"]), MODE_DB[r["pttype_mode"]], int(r["interval_days"]),
             r["min_qty"], r["max_qty"], r["units"] or None, r["note"] or None, by or None)
     if _exists(db, r["id"]):
         rid = int(r["id"])
@@ -142,7 +148,7 @@ def _save(db, rule, by):
                             f"max_qty, units, note, updated_by) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)", vals))
     for c in r["icodes"]:
         db.execute(f"INSERT INTO {TABLE_ICODE} (rule_id, icode) VALUES (%s, %s)", (rid, c))
-    if not r["all_pttypes"]:
+    if r["pttype_mode"] != "all":
         for p in r["pttypes"]:
             db.execute(f"INSERT INTO {TABLE_PTTYPE} (rule_id, pttype) VALUES (%s, %s)", (rid, p))
     return str(rid)

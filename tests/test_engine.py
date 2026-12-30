@@ -146,6 +146,26 @@ class IntervalTests(Base):
         self.give(icode="1700001", pttype="11", vn="b")   # สิทธิในกฎ
         self.assertEqual(len(c.poll_once()), 1)
 
+    def test_pttype_except_mode(self):
+        """ทุกสิทธิ ยกเว้น 20 และ A7"""
+        rule = dict(UC_ONLY, pttype_mode="except", pttypes=["20", "A7"])
+        self.give(icode="1700001", days_ago=5, pttype="20")
+        c = self.started(rule)
+        self.give(icode="1700001", pttype="20", vn="a")    # สิทธิที่ยกเว้น → ไม่ตรวจ
+        self.give(icode="1700001", pttype="A7", vn="b")
+        self.assertEqual(c.poll_once(), [])
+        self.give(icode="1700001", pttype="99", vn="c")    # สิทธิอื่น → ตรวจ (ครั้งก่อนสิทธิ 20 ก็นับ)
+        self.assertEqual([p.kind for v in c.poll_once() for p in v.problems], ["interval"])
+
+    def test_pttype_mode_normalize(self):
+        n = config.normalize_rule
+        self.assertEqual(n({"all_pttypes": False, "pttypes": ["10"]})["pttype_mode"], "only")   # รูปแบบเดิม
+        self.assertEqual(n({"all_pttypes": True})["pttype_mode"], "all")
+        self.assertEqual(n({"pttype_mode": "except", "pttypes": []})["pttype_mode"], "all")    # ไม่ยกเว้นสักสิทธิ
+        r = n({"pttype_mode": "except", "pttypes": ["20"]})
+        self.assertEqual((r["pttype_mode"], r["all_pttypes"], r["pttypes"]), ("except", False, ["20"]))
+        self.assertEqual(n({"pttype_mode": "all", "pttypes": ["20"]})["pttypes"], [])
+
     def test_previous_visit_any_pttype_counts(self):
         self.give(icode="1700001", days_ago=5, pttype="20")  # ครั้งก่อนจ่ายสิทธิอื่น ก็นับ
         c = self.started(UC_ONLY)
@@ -519,9 +539,15 @@ class RulesDbTests(Base):
                          (["1700001"], ["10", "11"], False, 15))
         self.assertEqual(r["updated_by"], "PC-TEST doc1")
         # แก้: เปลี่ยนรหัสยา/สิทธิ → แถวลูกถูกแทนที่ทั้งชุด
-        rules_db.save_rule(self.db, dict(r, icodes=["1700002"], all_pttypes=True, max_qty=2))
+        rules_db.save_rule(self.db, dict(r, icodes=["1700002"], pttype_mode="all", max_qty=2))
         r = rules_db.load_rules(self.db)[0]
         self.assertEqual((r["id"], r["icodes"], r["pttypes"], r["max_qty"]), (rid, ["1700002"], [], 2))
+        # ทุกสิทธิ ยกเว้น → all_pttypes = 'X' + สิทธิที่ยกเว้นในตารางลูก
+        rules_db.save_rule(self.db, dict(r, pttype_mode="except", pttypes=["20", "A7"]))
+        self.assertEqual(self.db.scalar("SELECT all_pttypes FROM authenchart_tricker_drug_rule WHERE rule_id = %s",
+                                        (int(rid),)), "X")
+        r = rules_db.load_rules(self.db)[0]
+        self.assertEqual((r["pttype_mode"], r["pttypes"]), ("except", ["20", "A7"]))
         rules_db.set_enabled(self.db, rid, False)
         self.assertFalse(rules_db.load_rules(self.db)[0]["enabled"])
         rules_db.delete_rule(self.db, rid)
