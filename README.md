@@ -32,8 +32,9 @@ popup มีปุ่ม **รับทราบ** และ **ปิด** ย�
 
 1. เปิด `AuthenTricker-Setup.exe` (ถ้า SmartScreen เตือน กด **More info → Run anyway**)
 2. โปรแกรมทำงานเบื้องหลังที่ System Tray (ไอคอนโล่ + แคปซูลยา + ป้ายแจ้งเตือนสีส้ม) และเปิดหน้าตั้งค่าให้เองในครั้งแรก
-   **เปิดอัตโนมัติเมื่อเปิดเครื่อง** (ค่าเริ่มต้น): โปรแกรมลงทะเบียนเองที่ `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
-   ของผู้ใช้ Windows ที่ใช้งาน ปิด/เปิดได้ที่แท็บ **ทั่วไป** (หรือ Task Manager → Startup apps) ถอนการติดตั้งแล้วรายการนี้ถูกลบ
+   ตัวติดตั้งมีตัวเลือก (ติ๊กไว้ทั้งคู่): **สร้าง shortcut บน Desktop** และ **เปิดอัตโนมัติเมื่อเปิดเครื่อง**
+   เปิดอัตโนมัติใช้แบบเดียวกับ AuthenAPI: shortcut ในโฟลเดอร์ Startup ของทุก user (`C:\ProgramData\Microsoft\Windows\Start Menu\Programs\StartUp`)
+   ใคร login เครื่องนั้นก็เปิดให้ ปิดได้ใน Task Manager → Startup apps หรือติดตั้งใหม่แล้วไม่ติ๊ก ถอนการติดตั้งแล้ว shortcut ถูกลบ
 3. เมนูที่ไอคอน: ตั้งค่ายาที่ตรวจ, ตรวจทันที, หยุดตรวจชั่วคราว, ประวัติการแจ้งเตือน, ตรวจสอบเวอร์ชัน, ออก
    ไอคอนเป็นสีเทาเมื่อเชื่อมต่อฐานข้อมูลไม่ได้ เอาเมาส์ชี้เพื่อดูสาเหตุ
 
@@ -116,7 +117,7 @@ $h = (Get-FileHash dist-release\AuthenTricker-Setup.exe -Algorithm SHA256).Hash.
 - `ui_popup.py` / `ui_settings.py`: หน้าแจ้งเตือน / หน้าตั้งค่า (เมนูด้านซ้าย) และหน้าแก้ไขยา
 - `ui_theme.py`: ธีม สี ฟอนต์ (Leelawadee UI) ไอคอน (Segoe MDL2) ปุ่มมุมโค้ง การ์ด สวิตช์ และกล่องข้อความ
 - `updater.py` / `ui_update.py`: ตรวจเวอร์ชันจาก GitHub Releases, ดาวน์โหลด + ตรวจ SHA-256, หน้าต่างอัปเดต
-- `autostart.py`: เปิดอัตโนมัติเมื่อเปิดเครื่อง (registry Run ของผู้ใช้)
+- `autostart.py`: ลบรายการเปิดอัตโนมัติใน registry ที่ v1.0.0 สร้างไว้ (ตอนนี้ตัวติดตั้งสร้าง shortcut ใน Startup แทน)
 - `make_icon.py`: สร้าง `app.png` / `app.ico` / `logo.png` (สไตล์เดียวกับ Authen API)
 - `config.py`, `history.py`, `app_paths.py`
 - `tests/test_engine.py`: เทสต์ด้วย sqlite ที่จำลองตาราง HOSxP

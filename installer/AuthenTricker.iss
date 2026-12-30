@@ -40,9 +40,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "สร้าง shortcut บน Desktop"; GroupDescription: "ตัวเลือกเพิ่มเติม:"
-Name: "startup"; Description: "เปิด AuthenTricker อัตโนมัติเมื่อเปิดเครื่อง (Startup app, แนะนำ)"; GroupDescription: "ตัวเลือกเพิ่มเติม:"
-; Startup: ตัวติดตั้งไม่เขียน registry เอง (รันเป็น admin อาจลงผิด user) แต่เรียกโปรแกรมด้วยสิทธิ์ผู้ใช้ที่ติดตั้ง
-; ให้บันทึกลง HKCU\...\Run + config ของผู้ใช้คนนั้น (เปลี่ยนทีหลังได้ในแท็บ ทั่วไป)
+Name: "startup"; Description: "เปิด AuthenTricker อัตโนมัติเมื่อเปิดเครื่อง"; GroupDescription: "ตัวเลือกเพิ่มเติม:"
 
 [Files]
 Source: "..\dist-release\AuthenTricker.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -51,20 +49,19 @@ Source: "..\app.ico"; DestDir: "{app}"; Flags: ignoreversion
 [Icons]
 Name: "{autoprograms}\AuthenTricker"; Filename: "{app}\AuthenTricker.exe"; IconFilename: "{app}\app.ico"
 Name: "{autodesktop}\AuthenTricker"; Filename: "{app}\AuthenTricker.exe"; IconFilename: "{app}\app.ico"; Tasks: desktopicon
+; เปิดอัตโนมัติเมื่อเปิดเครื่อง (แบบเดียวกับ AuthenAPI): admin install → {autostartup} = Startup ของทุก user
+Name: "{autostartup}\AuthenTricker"; Filename: "{app}\AuthenTricker.exe"; IconFilename: "{app}\app.ico"; Tasks: startup
 
 [InstallDelete]
-; shortcut ใน Startup ของตัวติดตั้งรุ่นก่อน (ตอนนี้ใช้ registry Run แทน กันเปิดซ้ำ)
+; ลบ shortcut Startup เดิมก่อน (ติดตั้งใหม่แล้วไม่ติ๊ก = ไม่เปิดอัตโนมัติ) และของ user คนเดียวที่อาจค้างไว้
 Type: files; Name: "{autostartup}\AuthenTricker.lnk"
 Type: files; Name: "{userstartup}\AuthenTricker.lnk"
 
 [Registry]
-; ถอนการติดตั้ง → ลบรายการเปิดอัตโนมัติ (ไม่สร้างค่าเอง)
+; รายการ Run ใน registry ที่ v1.0.0 สร้างไว้: ถอนการติดตั้ง → ลบ (โปรแกรมก็ลบเองตอนเปิด)
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "AuthenTricker"; Flags: uninsdeletevalue dontcreatekey
 
 [Run]
-; บันทึกตัวเลือก Startup (ข้ามตอนอัปเดตเงียบ /SILENT เพื่อคงค่าที่ผู้ใช้ตั้งไว้ในโปรแกรม)
-Filename: "{app}\AuthenTricker.exe"; Parameters: "--set-autostart=1 --exit"; Tasks: startup; Flags: runasoriginaluser waituntilterminated; Check: not WizardSilent
-Filename: "{app}\AuthenTricker.exe"; Parameters: "--set-autostart=0 --exit"; Tasks: not startup; Flags: runasoriginaluser waituntilterminated; Check: not WizardSilent
 ; ไม่มี skipifsilent: ตอนอัปเดตอัตโนมัติ (/SILENT) จะเปิดโปรแกรมกลับขึ้นมาเอง
 ; runasoriginaluser: เปิดด้วยสิทธิ์ผู้ใช้ปกติ config จะได้อยู่ใน %APPDATA% ของผู้ใช้คนนั้น
 Filename: "{app}\AuthenTricker.exe"; Description: "เปิด AuthenTricker ตอนนี้"; Flags: nowait postinstall runasoriginaluser

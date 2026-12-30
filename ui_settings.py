@@ -9,7 +9,6 @@ import time
 import tkinter as tk
 from tkinter import filedialog, ttk
 
-import autostart
 import config
 import rules_db
 import ui_theme as T
@@ -574,14 +573,6 @@ class SettingsWindow:
             side="left", padx=px(8))
         tk.Label(row, text="วินาที", font=F["body"], fg=T.TEXT, bg=T.SURFACE).pack(side="left")
         T.hint(row, "   แนะนำ 1 วินาที: หมอบันทึกแล้ว popup ขึ้นแทบทันที").pack(side="left")
-        arow = tk.Frame(c2.body, bg=T.SURFACE)
-        arow.pack(fill="x", pady=(px(14), 0))
-        self.autostart_var = tk.BooleanVar(value=self.cfg.get("autostart", True))
-        T.Switch(arow, self.autostart_var, text="เปิดโปรแกรมอัตโนมัติเมื่อเปิดเครื่อง (ทำงานเบื้องหลังที่ System Tray)",
-                 command=lambda: self.autosave()).pack(side="left")
-        T.hint(c2.body, "แนะนำให้เปิดไว้ ไม่งั้นถ้าลืมเปิดโปรแกรมจะไม่มีการตรวจยา" if autostart.supported()
-               else "ตอนนี้รันจาก source code: ตั้งค่านี้มีผลเมื่อใช้โปรแกรมที่ติดตั้งจาก AuthenTricker-Setup.exe").pack(
-            fill="x", pady=(px(6), 0))
 
         c3 = T.Card(page)
         c3.pack(fill="x", pady=(px(14), 0))
@@ -850,7 +841,6 @@ class SettingsWindow:
         cfg = copy.deepcopy(self.cfg)
         cfg["db"] = self.db_form()
         cfg["poll_seconds"] = self.poll_var.get()
-        cfg["autostart"] = self.autostart_var.get()
         return config.normalize(cfg)
 
     def on_save(self):

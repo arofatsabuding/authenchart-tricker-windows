@@ -31,7 +31,6 @@ DEFAULTS = {
     "poll_seconds": 1,
     "admin_pin": "",
     "paused": False,
-    "autostart": True,        # เปิดโปรแกรมอัตโนมัติหลัง login Windows (ทำงานเบื้องหลังที่ tray)
     # popup เด้งที่เครื่องไหน: หาคนที่ login HOSxP เครื่องนี้จาก onlineuser (servername = ชื่อเครื่อง)
     # แล้วเด้งเฉพาะยาที่คนนั้นเป็นคนจ่าย (opitemrece.staff)
     "rules": [],
@@ -141,7 +140,7 @@ def normalize(cfg):
     out.pop("login_sql", None)
     out["admin_pin"] = str(out.get("admin_pin") or "").strip()
     out["paused"] = bool(out.get("paused"))
-    out["autostart"] = bool(out.get("autostart", True))
+    out.pop("autostart", None)  # เลิกใช้: ตัวติดตั้งสร้าง shortcut ใน Startup ของทุก user แทน (แบบ py-print)
     out.pop("auto_update", None)   # เลิกใช้: ตรวจเวอร์ชันเฉพาะตอนกดปุ่ม
     out.pop("skip_version", None)
     out["rules"] = [normalize_rule(r) for r in (out.get("rules") or [])]
